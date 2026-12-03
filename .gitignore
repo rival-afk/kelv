@@ -1,0 +1,11 @@
+.env
+noxc.db
+*.db
+bot.log
+watchdog.log
+*.out
+__pycache__/
+*.pyc
+repo/
+vendor/
+phone-today.png
