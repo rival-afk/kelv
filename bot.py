@@ -422,6 +422,9 @@ def del_setting(k):
     with db() as c:
         c.execute("DELETE FROM settings WHERE key=?", (k,))
 
+def is_paused():
+    return get_setting("bot:paused", "0") == "1"
+
 def log_event(kind, text):
     with db() as c:
         c.execute("INSERT INTO events(ts,kind,text) VALUES(?,?,?)",
@@ -1601,6 +1604,8 @@ def cmd_help():
         "<code>/ft</code> — дополнить бриф (добавляется апдейтом с датой)\n"
         "<code>/change</code> — одна конкретная правка проекта\n"
         "<code>/cancel</code> — отменить /ft или /change\n"
+        "<code>/stop</code> — поставить бота на паузу\n"
+        "<code>/resume</code> — снять паузу\n"
         "<code>/graph</code> — граф зависимостей\n"
         "<code>/status</code> — прогресс и бюджет\n"
         "<code>/push</code> — запушить одобренные изменения\n"
@@ -1634,6 +1639,20 @@ def handle_text(chat_id, username, first_name, text):
         return
     register(chat_id, username, first_name)
     t = text.strip()
+    if is_paused():
+        if t.startswith("/resume"):
+            set_setting("bot:paused", "0")
+            tg_html(chat_id, "<b>Бот запущен.</b> Обычный режим включён.")
+        return  # всё остальное во время паузы игнорируется молча
+    if t.startswith("/stop"):
+        set_setting("bot:paused", "1")
+        tg_html(chat_id, "<b>Бот остановлен.</b> Напоминания, ревью и вопросы на паузе. "
+                "Вернуть: /resume.")
+        return
+    if t.startswith("/resume"):
+        set_setting("bot:paused", "0")
+        tg_html(chat_id, "<b>Бот уже был запущен.</b>")
+        return
     if t.startswith("/cancel"):
         cancel_flow(chat_id); return
     if t.startswith("/change"):
@@ -1757,6 +1776,8 @@ def handle_document(chat_id, username, first_name, doc):
     if not is_authorized(chat_id, username):
         return
     register(chat_id, username, first_name)
+    if is_paused():
+        return
     data = tg_download(doc["file_id"])
     if data is None:
         tg_html(chat_id, "Файл слишком большой (лимит 2MB).")
@@ -1847,6 +1868,8 @@ def handle_callback(cb):
     if chat_id is None or not is_authorized(chat_id, frm.get("username")):
         return
     register(chat_id, frm.get("username"), frm.get("first_name"))
+    if is_paused():
+        return
     data = (cb.get("data") or "").strip()
     if data == "start_day":
         send_today_banner(chat_id, cmd_today(chat_id), reply_markup=BTN_TODAY)
@@ -1901,6 +1924,8 @@ def setup_commands():
         {"command": "ft", "description": "Добавить апдейт брифа"},
         {"command": "change", "description": "Одна правка в проект"},
         {"command": "cancel", "description": "Отменить опрос"},
+        {"command": "stop", "description": "Пауза бота"},
+        {"command": "resume", "description": "Снять паузу"},
         {"command": "graph", "description": "Граф проекта"},
         {"command": "status", "description": "Прогресс и бюджет"},
         {"command": "push", "description": "Запушить одобренные изменения"},
@@ -1982,9 +2007,10 @@ def main():
                     try: tg_send(chat.get("id"), "Внутренняя ошибка — посмотри bot.log")
                     except Exception: pass
             set_setting("tg_offset", str(offset))
-            flush_pending_docs()
-            rollover_check()
-            check_schedule()
+            if not is_paused():
+                flush_pending_docs()
+                rollover_check()
+                check_schedule()
         except KeyboardInterrupt:
             break
         except Exception as e:
